@@ -1,0 +1,9 @@
+cm.db
+cm_config.json
+dist/
+*.json
+*.md
+!package.json
+__pycache__/
+bt_cache.json
+*.log
