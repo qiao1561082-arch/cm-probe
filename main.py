@@ -13,6 +13,12 @@ COINS = os.environ.get("CM_COINS", "BTC,ETH,SOL,BNB,XRP,DOGE,PEPE,WIF,SHIB,BONK"
 
 def run():
     cmdb.init()
+    try:
+        import cmnews
+        n = cmnews.fetch_all()
+        print("[NEWS] 入库", n, "条")
+    except Exception as e:  # noqa: BLE001
+        print("[NEWS-FAIL]", str(e)[:80])
     ok, fail = [], []
     for i, s in enumerate(COINS):
         s = s.strip().upper()

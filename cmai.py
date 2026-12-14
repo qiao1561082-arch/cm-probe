@@ -30,7 +30,10 @@ SYSTEM = """你是一个加密货币交易分析助手。用户会给你一组�
 8. 如果给了「当前事件」阶段，要结合阶段说话：启动期看能不能延续，
    主升期看拥挤度，见顶/回落期看谁在接盘、谁被套。
 9. 如果给了「同期异动榜」，可以横向对比一句（这个币是独走还是跟风）。
-10. 如果给了「回测」数据，必须遵守：
+10. 如果给了「相关新闻」，挑一条最相关的提一句，说明它对这个标的是利好还是利空；
+    如果给的是「大盘新闻」，只说一句"大盘层面没什么直接影响这个标的的消息"，不要硬扯。
+    新闻是英文标题，你用中文说，不要照抄。
+11. 如果给了「回测」数据，必须遵守：
     - 样本笔数 < 20 时，只说"样本太少，胜率不可靠"，不许把胜率当依据；
     - 样本 ≥ 20 且 期望R 为负时，必须直说"这套规则在这个币历史上是亏的"，
       不许回避、不许用"仅供参考"糊过去；
@@ -116,6 +119,19 @@ def _compact(doc):
     }
     if hist:
         out["过程数据"] = hist
+
+    try:
+        import cmnews
+        sym = c.get("symbol") or ""
+        hits = cmnews.match(sym, hours=48, limit=5)
+        if hits:
+            out["相关新闻"] = [{"源": h["source"], "标题": h["title"]} for h in hits]
+        else:
+            mk = cmnews.market_news(hours=6, limit=4)
+            if mk:
+                out["大盘新闻"] = [{"源": h["source"], "标题": h["title"]} for h in mk[:4]]
+    except Exception:  # noqa: BLE001
+        pass
 
     try:
         import cmaug

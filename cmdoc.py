@@ -14,6 +14,13 @@ except Exception:
 
 VER = "answer-document-v1"
 
+# 参数来自 20 币 × 62 天 × 30 组合的扫描（cmscan.py）
+# 做空最优 SL0.8 / TP3.0，期望 +0.436R（397 笔）
+# 做多全负，-0.61R 起，当前市况不支持
+SL_ATR = 0.8
+TP_ATR = 3.0
+PARAM_NOTE = "止损 %.1f×ATR / 止盈 %.1f×ATR（20币62天回测最优组合，期望+0.44R）" % (SL_ATR, TP_ATR)
+
 
 def _fmt_num(v, unit=""):
     if v is None:
@@ -47,9 +54,9 @@ def build_plan(snap, stance, levels, atr_v, adj=None):
         min_w = 0.35 * atr_v
         if entry_high - entry_low < min_w:
             entry_low = entry_high - min_w
-        stop = entry_low - 1.0 * atr_v * adj.get("stopTighten", 1.0)
+        stop = entry_low - SL_ATR * atr_v * adj.get("stopTighten", 1.0)
         mid = (entry_low + entry_high) / 2
-        tp = entry_high + 2.5 * atr_v
+        tp = entry_high + TP_ATR * atr_v
         for r in res:
             if r - mid >= 1.8 * atr_v:
                 tp = r
@@ -61,9 +68,9 @@ def build_plan(snap, stance, levels, atr_v, adj=None):
         min_w = 0.35 * atr_v
         if entry_high - entry_low < min_w:
             entry_high = entry_low + min_w
-        stop = entry_high + 1.0 * atr_v * adj.get("stopTighten", 1.0)
+        stop = entry_high + SL_ATR * atr_v * adj.get("stopTighten", 1.0)
         mid = (entry_low + entry_high) / 2
-        tp = entry_low - 2.5 * atr_v
+        tp = entry_low - TP_ATR * atr_v
         for r in sup:
             if mid - r >= 1.8 * atr_v:
                 tp = r
@@ -89,6 +96,10 @@ def build_plan(snap, stance, levels, atr_v, adj=None):
         "stopLossPrice": round(stop, 4),
         "takeProfitPrice": round(tp, 4),
         "riskReward": round(rr, 2),
+        "stopDistPct": round(abs(mid2 - stop) / mid2 * 100, 2),
+        "leverageLoss": {str(k): round(abs(mid2 - stop) / mid2 * 100 * k, 1)
+                         for k in (5, 10, 20)},
+        "paramNote": PARAM_NOTE,
         "positionScale": conflict_scale,
         "withdrawn": None,
     }]
@@ -104,7 +115,8 @@ def build_document(snap, ai=True):
     momentum = I.build_momentum(snap)
     stance, score = I.stance_of(signals, momentum)
     flow = I.build_flow(positioning)
-    conflict = I.detect_conflict(stance, flow, positioning)
+    cycle = I.cycle_alignment(signals)
+    conflict = I.detect_conflict(stance, flow, positioning, cycle)
     plans = build_plan(snap, stance, levels, atr_v, conflict)
 
     t = snap.get("ticker") or {}
@@ -146,6 +158,7 @@ def build_document(snap, ai=True):
         "plans": plans,
         "chart": {"interval": "1H", "candles": c1h[-120:]},
         "conflict": conflict,
+        "cycle": cycle,
         "flow": flow,
         "gaps": snap.get("gaps", []),
         "notes": ["数据为 %s 的研究快照，正文判断以数据为准；本内容不构成投资建议或下单指令。" % as_of],
@@ -317,6 +330,13 @@ def render_markdown(doc):
                 _fmt_num(p["entryLow"]), _fmt_num(p["entryHigh"]),
                 _fmt_num(p["stopLossPrice"]), _fmt_num(p["takeProfitPrice"]),
                 p["riskReward"], p.get("positionScale", 1) * 100))
+            if p.get("stopDistPct"):
+                lv = p.get("leverageLoss") or {}
+                L.append("")
+                L.append("> 止损距离 %.2f%% ｜ 5x 亏保证金 %s%% ｜ 10x 亏 %s%% ｜ 20x 亏 %s%%" % (
+                    p["stopDistPct"], lv.get("5", "-"), lv.get("10", "-"), lv.get("20", "-")))
+                L.append("")
+                L.append("> %s" % p.get("paramNote", ""))
             L.append("")
             if p.get("flag"):
                 L.append("> ⚠ %s" % p["flag"])

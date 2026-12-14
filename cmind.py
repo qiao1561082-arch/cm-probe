@@ -490,7 +490,7 @@ CONFLICT_TYPE = {
 }
 
 
-def detect_conflict(structure, flow, positioning):
+def detect_conflict(structure, flow, positioning, cycle=None):
     m = {p["key"]: p for p in positioning}
     kind = CONFLICT_TYPE.get((structure, flow["stance"]), "weak")
 
@@ -505,6 +505,7 @@ def detect_conflict(structure, flow, positioning):
             crowd = "空头极度拥挤"
 
     res = {
+        "cycle": cycle,
         "structure": structure,
         "flow": flow["stance"],
         "flowScore": flow["score"],
@@ -546,8 +547,60 @@ def detect_conflict(structure, flow, positioning):
     else:
         res["verdict"] = "结构与资金都没给出方向，观望。"
 
+    if cycle and cycle.get("conflict"):
+        res["verdict"] += " 但 1H 与 4H 相反，这只是反弹/回调，别当反转做。"
+        res["positionScale"] = min(res["positionScale"], 0.4)
+
     if crowd == "空头极度拥挤":
         res["verdict"] += " 另外空头极度拥挤，一旦反抽容易踩踏。"
     elif crowd == "多头极度拥挤":
         res["verdict"] += " 另外多头极度拥挤，一旦回落容易连环爆。"
     return res
+
+
+def cycle_alignment(signals):
+    """大周期定方向，小周期找入场。
+    4H/日线同向 = 顺风；1H 与其相反 = 只是反弹/回调，别当反转做。"""
+    m = {x["key"]: x["value"] for x in signals}
+    d = m.get("trend_1d", "")
+    h4 = m.get("trend_4h", "")
+    h1 = m.get("trend_1h", "")
+
+    def dir_of(t):
+        if "空头" in t:
+            return -1
+        if "多头" in t:
+            return 1
+        if "偏空" in t:
+            return -1
+        if "偏多" in t:
+            return 1
+        return 0
+
+    big = dir_of(h4)
+    if dir_of(d) == big and big != 0:
+        base = "4H 与日线同向" + ("偏空" if big < 0 else "偏多")
+        strong = True
+    elif big != 0:
+        base = "4H" + ("偏空" if big < 0 else "偏多") + "，日线未确认"
+        strong = False
+    else:
+        base = "4H 方向不明"
+        strong = False
+
+    small = dir_of(h1)
+    if big != 0 and small != 0 and small != big:
+        note = "1H 与 4H 相反，属于反弹/回调级别，不能当反转做"
+        conflict = True
+    elif big != 0 and small == big:
+        note = "1H 与 4H 同向，多周期共振"
+        conflict = False
+    else:
+        note = "1H 方向不明，等它表态"
+        conflict = False
+
+    return {
+        "base": base, "strong": strong, "conflict": conflict,
+        "note": note, "big": big, "small": small,
+        "text": "%s；%s" % (base, note),
+    }

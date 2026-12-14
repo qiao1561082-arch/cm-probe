@@ -157,6 +157,8 @@ def backtest(kl, direction="short", horizon=48, sl=1.0, tp=2.5, min_gap=48):
             "空头" if direction == "short" else "多头",
             "下移或收敛" if direction == "short" else "抬升或收敛", sl, tp),
         "样本笔数": done,
+        "止盈": wins,
+        "止损": losses,
         "胜率%": round(wr, 1),
         "盈亏比": rr,
         "期望R": round(ev, 2),
