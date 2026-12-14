@@ -3,6 +3,7 @@
 所有接口均无需 key。返回统一 dict，供 cmind 计算指标。
 """
 import json
+import os
 import time
 import urllib.request
 import urllib.error
@@ -199,11 +200,13 @@ def probe_market(sym):
         return None
 
 
-PREFER_BINANCE = True
+# 扫描和采集必须同源，否则同名币在两个所价格不同会串台（踩过这个坑）。
+# 云端只能用 OKX，本地保持一致，迁移时行为不变。
+PREFER_BINANCE = os.environ.get("CM_SOURCE", "okx").lower() == "binance"
 
 
 def full_snapshot(sym):
-    """拉一个标的的全套数据。币安优先（第一大所），不通再用 OKX。"""
+    """拉一个标的的全套数据。默认 OKX（与扫描同源），可用环境变量切回币安。"""
     if PREFER_BINANCE:
         try:
             import cmbinance

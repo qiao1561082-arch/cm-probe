@@ -27,6 +27,7 @@ CREATE TABLE IF NOT EXISTS event (
   phase       TEXT,
   end_at      INTEGER,
   samples     INTEGER DEFAULT 0,
+  priority    TEXT DEFAULT 'minor',
   UNIQUE(symbol, start_at)
 );
 CREATE TABLE IF NOT EXISTS sample (
@@ -67,17 +68,20 @@ CREATE INDEX IF NOT EXISTS idx_sm_ev  ON sample(event_id, ts);
 CREATE INDEX IF NOT EXISTS idx_sm_sym ON sample(symbol, ts);
 """
 
-# 触发阈值
-TH_CHG = 8.0        # 24h 涨跌幅绝对值
-TH_VOL = 5e7        # 24h 成交额（美元）
-TH_VOL_CHG = 5.0    # 大成交额时的涨跌幅门槛
-TH_VOLR = 3.0       # 量比
+# 触发阈值：分两档
+TH_MAJOR = 15.0     # 主事件：真正的暴动
+TH_MINOR = 8.0      # 次事件：中等波动
+TH_MINOR_SKIP = 3.0 # 次事件至少要比这个更像行情
+# 大盘币波动本来就小，门槛抬高，否则天天触发
+BIG_CAPS = {"BTC", "ETH", "BNB", "SOL", "XRP", "DOGE", "ADA", "TRX", "LTC", "LINK"}
+BIG_MULT = 1.5
 
 # 阶段判定
 PEAK_DROP = 8.0     # 从峰值回落多少算见顶
 QUIET_CHG = 3.0     # 平静阈值
 QUIET_HOURS = 6     # 平静多少小时算结束
-SAMPLE_EVERY = 6    # 事件中每隔几小时采一次
+SAMPLE_EVERY = 8        # 次事件每隔几小时采一次
+SAMPLE_EVERY_MAJOR = 2  # 主事件采得更勤
 
 
 def conn():
@@ -89,19 +93,66 @@ def conn():
 def init():
     with conn() as c:
         c.executescript(SCHEMA)
+        try:
+            c.execute("ALTER TABLE event ADD COLUMN priority TEXT DEFAULT 'minor'")
+            c.commit()
+        except Exception:  # noqa: BLE001
+            pass
 
 
 # ---------- 扫描 ----------
 def all_tickers():
+    """扫全市场：优先 OKX（不受地区/频率限制），币安兜底。
+    返回统一结构，字段与原来一致。"""
+    import cmdata
+    try:
+        d = cmdata._okx("/market/tickers?instType=SWAP")
+        out = []
+        for x in d:
+            inst = x.get("instId") or ""
+            if not inst.endswith("-USDT-SWAP"):
+                continue
+            sym = inst.replace("-USDT-SWAP", "")
+            try:
+                last = float(x["last"])
+                op = float(x["open24h"])
+            except (KeyError, ValueError, TypeError):
+                continue
+            if not op:
+                continue
+            qvol = 0.0
+            try:
+                qvol = float(x.get("volCcy24h") or 0) * last
+            except (ValueError, TypeError):
+                pass
+            out.append({
+                "symbol": sym,
+                "chg24": (last / op - 1) * 100,
+                "price": last,
+                "qvol": qvol,
+                "vol": 0.0,
+                "high": float(x.get("high24h") or last),
+                "low": float(x.get("low24h") or last),
+                "open": op,
+                "ts": int(x.get("ts") or 0),
+                "src": "okx",
+            })
+        if out:
+            return out
+    except Exception:  # noqa: BLE001
+        pass
+
+    # 兜底：币安
+    import cmbinance
     d = cmbinance._get(cmbinance.FAPI + "/fapi/v1/ticker/24hr")
     out = []
     for x in d:
-        s = x["symbol"]
-        if not s.endswith("USDT"):
+        s_ = x["symbol"]
+        if not s_.endswith("USDT"):
             continue
         try:
             out.append({
-                "symbol": s[:-4],
+                "symbol": s_[:-4],
                 "chg24": float(x["priceChangePercent"]),
                 "price": float(x["lastPrice"]),
                 "qvol": float(x["quoteVolume"]),
@@ -110,6 +161,7 @@ def all_tickers():
                 "low": float(x["lowPrice"]),
                 "open": float(x["openPrice"]),
                 "ts": int(x["closeTime"]),
+                "src": "binance",
             })
         except (KeyError, ValueError):
             continue
@@ -117,11 +169,15 @@ def all_tickers():
 
 
 def triggered(t):
+    """返回 (原因, 级别) 或 None"""
+    sym = t["symbol"].upper()
+    sym = sym.replace("1000", "", 1) if sym.startswith("1000") else sym
     a = abs(t["chg24"])
-    if a >= TH_CHG:
-        return "涨跌幅 %.1f%%" % t["chg24"]
-    if t["qvol"] >= TH_VOL and a >= TH_VOL_CHG:
-        return "大成交额 %.0fM 且 %.1f%%" % (t["qvol"] / 1e6, t["chg24"])
+    mult = BIG_MULT if sym in BIG_CAPS else 1.0
+    if a >= TH_MAJOR * mult:
+        return ("涨跌幅 %+.1f%%（主）" % t["chg24"], "major")
+    if a >= TH_MINOR * mult:
+        return ("涨跌幅 %+.1f%%（次）" % t["chg24"], "minor")
     return None
 
 
@@ -132,13 +188,13 @@ def open_events():
     return [dict(r) for r in rows]
 
 
-def start_event(t, why):
+def start_event(t, why, prio="minor"):
     now = t["ts"] or int(time.time() * 1000)
     with conn() as c:
         cur = c.execute(
             "INSERT OR IGNORE INTO event(symbol,start_price,start_at,peak_price,peak_at,"
-            "low_price,low_at,trigger,phase,samples) VALUES(?,?,?,?,?,?,?,?,?,0)",
-            (t["symbol"], t["price"], now, t["price"], now, t["price"], now, why, "启动"))
+            "low_price,low_at,trigger,phase,samples,priority) VALUES(?,?,?,?,?,?,?,?,?,0,?)",
+            (t["symbol"], t["price"], now, t["price"], now, t["price"], now, why, "启动", prio))
         c.commit()
         row = c.execute("SELECT * FROM event WHERE symbol=? AND start_at=?",
                         (t["symbol"], now)).fetchone()
@@ -327,10 +383,11 @@ def tick(max_collect=25):
     for t in ts:
         if t["symbol"] in active_sym:
             continue
-        why = triggered(t)
-        if not why:
+        got = triggered(t)
+        if not got:
             continue
-        ev = start_event(t, why)
+        why, prio = got
+        ev = start_event(t, why, prio)
         if ev:
             new_cnt += 1
             todo.append((ev, t, "启动", 0.0, 0.0, 0.0))
@@ -340,7 +397,8 @@ def tick(max_collect=25):
     jobs, skipped = [], 0
     for ev, t, phase, hours, drop, rise in todo:
         is_new = (ev.get("samples") or 0) == 0
-        due = is_new or (hours % SAMPLE_EVERY < 1.1)
+        every = SAMPLE_EVERY_MAJOR if (ev.get("priority") == "major") else SAMPLE_EVERY
+        due = is_new or (hours % every < 1.1)
         if not due:
             skipped += 1
             continue
