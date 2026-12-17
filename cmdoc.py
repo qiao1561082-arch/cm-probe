@@ -17,9 +17,12 @@ VER = "answer-document-v1"
 # 参数来自 20 币 × 62 天 × 30 组合的扫描（cmscan.py）
 # 做空最优 SL0.8 / TP3.0，期望 +0.436R（397 笔）
 # 做多全负，-0.61R 起，当前市况不支持
-SL_ATR = 0.8
+SL_ATR = 0.8          # 做空用
 TP_ATR = 3.0
-PARAM_NOTE = "止损 %.1f×ATR / 止盈 %.1f×ATR（20币62天回测最优组合，期望+0.44R）" % (SL_ATR, TP_ATR)
+LONG_SL_ATR = 0.8     # 做多单独一套：1H 回测里做多全负，这是最好那组
+LONG_TP_ATR = 1.5
+PARAM_NOTE = "止损 %.1f×ATR / 止盈 %.1f×ATR（20币62天回测最优，期望+0.44R）" % (SL_ATR, TP_ATR)
+PARAM_NOTE_LONG = "做多历史期望为负（-0.61R），此计划仅供参考"
 
 
 def _fmt_num(v, unit=""):
@@ -54,9 +57,9 @@ def build_plan(snap, stance, levels, atr_v, adj=None):
         min_w = 0.35 * atr_v
         if entry_high - entry_low < min_w:
             entry_low = entry_high - min_w
-        stop = entry_low - SL_ATR * atr_v * adj.get("stopTighten", 1.0)
+        stop = entry_low - LONG_SL_ATR * atr_v * adj.get("stopTighten", 1.0)
         mid = (entry_low + entry_high) / 2
-        tp = entry_high + TP_ATR * atr_v
+        tp = entry_high + LONG_TP_ATR * atr_v
         for r in res:
             if r - mid >= 1.8 * atr_v:
                 tp = r
@@ -99,7 +102,7 @@ def build_plan(snap, stance, levels, atr_v, adj=None):
         "stopDistPct": round(abs(mid2 - stop) / mid2 * 100, 2),
         "leverageLoss": {str(k): round(abs(mid2 - stop) / mid2 * 100 * k, 1)
                          for k in (5, 10, 20)},
-        "paramNote": PARAM_NOTE,
+        "paramNote": PARAM_NOTE_LONG if direction == "long" else PARAM_NOTE,
         "positionScale": conflict_scale,
         "withdrawn": None,
     }]

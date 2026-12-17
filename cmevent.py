@@ -80,6 +80,7 @@ BIG_MULT = 1.5
 PEAK_DROP = 8.0     # 从峰值回落多少算见顶
 QUIET_CHG = 3.0     # 平静阈值
 QUIET_HOURS = 6     # 平静多少小时算结束
+MAX_EVENT_HOURS = 96  # 事件最多跟踪 4 天，之后强制关闭
 SAMPLE_EVERY = 8        # 次事件每隔几小时采一次
 SAMPLE_EVERY_MAJOR = 2  # 主事件采得更勤
 
@@ -184,7 +185,9 @@ def triggered(t):
 # ---------- 事件 ----------
 def open_events():
     with conn() as c:
-        rows = c.execute("SELECT * FROM event WHERE end_at IS NULL").fetchall()
+        rows = c.execute(
+            "SELECT e.*, (SELECT MAX(ts) FROM sample s WHERE s.event_id=e.id) AS last_ts "
+            "FROM event e WHERE e.end_at IS NULL").fetchall()
     return [dict(r) for r in rows]
 
 
@@ -349,7 +352,7 @@ def cmbinance_gate(sym):
 
 
 # ---------- 主流程 ----------
-def tick(max_collect=25):
+def tick(max_collect=40):
     init()
     ts = all_tickers()
     by_sym = {t["symbol"]: t for t in ts}
@@ -373,7 +376,7 @@ def tick(max_collect=25):
                 " WHERE id=?",
                 (phase, t["price"], t["price"], t["price"], t["ts"],
                  t["price"], t["price"], t["price"], t["ts"], ev["id"]))
-        if phase == "横盘" and hours >= QUIET_HOURS:
+        if (phase == "横盘" and hours >= QUIET_HOURS) or hours >= MAX_EVENT_HOURS:
             close_event(ev["id"])
             continue
         todo.append((ev, t, phase, hours, drop, rise))
@@ -392,8 +395,13 @@ def tick(max_collect=25):
             new_cnt += 1
             todo.append((ev, t, "启动", 0.0, 0.0, 0.0))
 
-    # 3) 采集：新事件必采，老事件每 4 小时一次
+    # 3) 采集：优先没采过的、主事件、最久没采的
     from concurrent.futures import ThreadPoolExecutor, as_completed
+    todo.sort(key=lambda x: (
+        0 if (x[0].get("samples") or 0) == 0 else 1,
+        0 if x[0].get("priority") == "major" else 1,
+        x[0].get("last_ts") or 0,
+    ))
     jobs, skipped = [], 0
     for ev, t, phase, hours, drop, rise in todo:
         is_new = (ev.get("samples") or 0) == 0

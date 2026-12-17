@@ -44,14 +44,16 @@ def init():
         c.executescript(SCHEMA)
 
 
-def save(snap, doc):
-    """把一次分析落库。同一币同一分钟内重复跑只留最后一次。"""
+def save(snap, doc, keep_snapshot=True):
+    """把一次分析落库。同一币同一分钟内重复跑只留最后一次。
+    云端不需要保存原始快照（78KB/份，占大头），传 keep_snapshot=False"""
     ts = int(snap.get("fetched_at") or time.time() * 1000)
     sym = snap["symbol"]
     with conn() as c:
-        c.execute("DELETE FROM snapshot WHERE symbol=? AND ts/60000=?", (sym, ts // 60000))
-        c.execute("INSERT INTO snapshot(symbol, ts, payload) VALUES(?,?,?)",
-                  (sym, ts, json.dumps(snap, ensure_ascii=False)))
+        if keep_snapshot:
+            c.execute("DELETE FROM snapshot WHERE symbol=? AND ts/60000=?", (sym, ts // 60000))
+            c.execute("INSERT INTO snapshot(symbol, ts, payload) VALUES(?,?,?)",
+                      (sym, ts, json.dumps(snap, ensure_ascii=False)))
         cf = doc.get("conflict") or {}
         c.execute(
             "DELETE FROM report WHERE symbol=? AND ts/60000=?", (sym, ts // 60000))
@@ -114,3 +116,31 @@ def stats():
         size = os.path.getsize(DB) if os.path.exists(DB) else 0
     return {"reports": n_rep, "snapshots": n_snap, "symbols": n_sym,
             "since": first, "db_bytes": size}
+
+
+def prune(keep_reports_per_symbol=5, news_days=14, event_days=30, snapshot_hours=24):
+    """清掉过期的数据，控制仓库体积。
+    - 每个币只留最近 N 份报告（够算「上一份计划」，不至于堆积）
+    - 快照只留最近 24 小时
+    - 新闻留 14 天，事件和样本留 30 天
+    """
+    now = int(time.time() * 1000)
+    with conn() as c:
+        c.execute("DELETE FROM snapshot WHERE ts < ?",
+                  (now - snapshot_hours * 3600 * 1000,))
+        for row in c.execute("SELECT DISTINCT symbol FROM report").fetchall():
+            sym = row["symbol"]
+            c.execute(
+                "DELETE FROM report WHERE symbol=? AND id NOT IN "
+                "(SELECT id FROM report WHERE symbol=? ORDER BY ts DESC LIMIT ?)",
+                (sym, sym, keep_reports_per_symbol))
+        c.execute("DELETE FROM news WHERE ts < ?", (now - news_days * 86400000,))
+        c.execute("DELETE FROM sample WHERE ts < ?", (now - event_days * 86400000,))
+        c.execute("DELETE FROM event WHERE COALESCE(end_at, start_at) < ?",
+                  (now - event_days * 86400000,))
+    try:
+        with conn() as c:
+            c.execute("VACUUM")
+    except Exception:  # noqa: BLE001
+        pass
+    return True

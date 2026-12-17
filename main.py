@@ -39,7 +39,7 @@ def run():
                 doc = cmplan.attach_last(s, doc)
             except Exception:
                 pass
-            cmdb.save(snap, doc)
+            cmdb.save(snap, doc, keep_snapshot=False)
             ok.append(s)
             print("[OK]", s, doc.get("stance"), (doc.get("cards") or [{}])[0].get("latestPrice"))
         except Exception as e:  # noqa: BLE001
@@ -49,10 +49,17 @@ def run():
     # 扫全市场事件
     try:
         import cmevent
-        r = cmevent.tick(25)
+        r = cmevent.tick(40)
         print("[EVENT]", r)
     except Exception as e:  # noqa: BLE001
         print("[EVENT-FAIL]", str(e)[:100])
+
+    # 清理过期数据，控制仓库体积
+    try:
+        cmdb.prune()
+        print("[PRUNE] 已清理")
+    except Exception as e:  # noqa: BLE001
+        print("[PRUNE-FAIL]", str(e)[:80])
 
     # 生成加密页
     pw = os.environ.get("CM_PASSWORD", "")
