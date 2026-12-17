@@ -7,70 +7,68 @@ import cmind
 DEFAULT = ["BTC", "ETH", "SOL", "DOGE", "PEPE", "WIF", "SHIB", "BONK"]
 
 
+def _ticker(sym, r):
+    t = cmdata.ticker(sym, "swap")
+    r["price"] = t["last"]
+    r["chg24"] = (t["last"] / t["open24h"] - 1) * 100 if t["open24h"] else 0
+
+
+def _kl(sym, r):
+    kl = cmdata.candles(sym, "1H", 120)
+    closes = [x["c"] for x in kl]
+    a = cmind.atr(kl, 14)
+    r["atr_pct"] = a / closes[-1] * 100 if a else None
+    r["chg1h"] = (closes[-1] / closes[-2] - 1) * 100 if len(closes) > 1 else 0
+    w = kl[-20:]
+    hi, lo = max(x["h"] for x in w), min(x["l"] for x in w)
+    r["range_pos"] = (closes[-1] - lo) / (hi - lo) * 100 if hi > lo else 50
+    v20 = sum(x["v"] for x in kl[-21:-1]) / 20 if len(kl) > 21 else 0
+    r["vol_ratio"] = kl[-1]["v"] / v20 if v20 else None
+
+
+def _top(sym, r):
+    tp = cmdata.top_position(sym)
+    if tp:
+        r["top_pos"] = tp[-1][1]
+        r["top_pos_q"] = cmind.quantile_rank([x[1] for x in tp], tp[-1][1])
+
+
+def _fund(sym, r):
+    r["funding"] = cmdata.funding(sym)["current"]
+
+
+def _taker(sym, r):
+    tk = cmdata.taker(sym)
+    if tk:
+        b = sum(x[2] for x in tk[-6:])
+        s_ = sum(x[1] for x in tk[-6:])
+        r["taker"] = b / s_ if s_ else None
+
+
 def one(sym):
-    """轻量采集：只取对比需要的几项，不跑完整分析"""
+    """轻量采集：几项并发抓，省时间"""
+    from concurrent.futures import ThreadPoolExecutor
     r = {"symbol": sym.upper()}
-    try:
-        t = cmdata.ticker(sym, "swap")
-        r["price"] = t["last"]
-        r["chg24"] = (t["last"] / t["open24h"] - 1) * 100 if t["open24h"] else 0
-    except Exception:  # noqa: BLE001
+    tasks = [( _ticker, "ticker"), (_kl, "kl"), (_top, "top"),
+             (_fund, "fund"), (_taker, "taker")]
+    with ThreadPoolExecutor(max_workers=5) as ex:
+        futs = {ex.submit(fn, sym, r): name for fn, name in tasks}
+        for f in futs:
+            try:
+                f.result()
+            except Exception:  # noqa: BLE001
+                pass
+    if "price" not in r:
         return None
-
-    try:
-        kl = cmdata.candles(sym, "1H", 120)
-        closes = [x["c"] for x in kl]
-        a = cmind.atr(kl, 14)
-        r["atr_pct"] = a / closes[-1] * 100 if a else None
-        r["chg1h"] = (closes[-1] / closes[-2] - 1) * 100 if len(closes) > 1 else 0
-        w = kl[-20:]
-        hi, lo = max(x["h"] for x in w), min(x["l"] for x in w)
-        r["range_pos"] = (closes[-1] - lo) / (hi - lo) * 100 if hi > lo else 50
-        v20 = sum(x["v"] for x in kl[-21:-1]) / 20 if len(kl) > 21 else 0
-        r["vol_ratio"] = kl[-1]["v"] / v20 if v20 else None
-    except Exception:  # noqa: BLE001
-        pass
-
-    try:
-        tp = cmdata.top_position(sym)
-        if tp:
-            r["top_pos"] = tp[-1][1]
-            vals = [x[1] for x in tp]
-            r["top_pos_q"] = cmind.quantile_rank(vals, tp[-1][1])
-    except Exception:  # noqa: BLE001
-        pass
-
-    try:
-        f = cmdata.funding(sym)
-        r["funding"] = f["current"]
-    except Exception:  # noqa: BLE001
-        pass
-
-    try:
-        tk = cmdata.taker(sym)
-        if tk:
-            b = sum(x[2] for x in tk[-6:])
-            s_ = sum(x[1] for x in tk[-6:])
-            r["taker"] = b / s_ if s_ else None
-    except Exception:  # noqa: BLE001
-        pass
-
     return r
 
 
 def compare(symbols=None, pause=2.0):
     syms = [s.strip().upper() for s in (symbols or DEFAULT) if s.strip()]
-    rows = []
-    for i, s in enumerate(syms):
-        if i:
-            time.sleep(pause)
-        try:
-            r = one(s)
-            if r:
-                rows.append(r)
-        except Exception:  # noqa: BLE001
-            pass
-    return rows
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=4) as ex:
+        res = list(ex.map(lambda s_: (one(s_) or None), syms))
+    return [r for r in res if r]
 
 
 def rank(rows):
