@@ -49,7 +49,7 @@ def run():
     # 扫全市场事件
     try:
         import cmevent
-        r = cmevent.tick(40)
+        r = cmevent.tick(100)
         print("[EVENT]", r)
     except Exception as e:  # noqa: BLE001
         print("[EVENT-FAIL]", str(e)[:100])

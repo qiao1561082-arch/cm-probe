@@ -352,7 +352,7 @@ def cmbinance_gate(sym):
 
 
 # ---------- 主流程 ----------
-def tick(max_collect=40):
+def tick(max_collect=100):
     init()
     ts = all_tickers()
     by_sym = {t["symbol"]: t for t in ts}
@@ -436,5 +436,5 @@ def tick(max_collect=40):
 
 if __name__ == "__main__":
     import sys
-    r = tick(int(sys.argv[1]) if len(sys.argv) > 1 else 25)
+    r = tick(int(sys.argv[1]) if len(sys.argv) > 1 else 100)
     print(json.dumps(r, ensure_ascii=False))
