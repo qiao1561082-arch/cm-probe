@@ -126,6 +126,12 @@ td:first-child,th:first-child{text-align:left}
 .muted{color:#7d8590;font-size:12px}
 svg{width:100%;height:auto;display:block;border-radius:8px;background:#12161a}
 .note{font-size:12px;color:#7d8590;margin-top:10px}
+form.q{display:flex;gap:8px;margin:6px 0}
+form.q input{flex:1;background:#171a1d;border:1px solid #30363d;border-radius:10px;
+ color:#e6edf3;padding:13px 14px;font-size:16px;outline:none}
+form.q input:focus{border-color:#388bfd}
+form.q button{background:#238636;color:#fff;border:0;border-radius:10px;
+ padding:0 18px;font-size:15px;font-weight:600}
 #lock{max-width:320px;margin:22vh auto 0;text-align:center}
 #lock input{width:100%;background:#171a1d;border:1px solid #30363d;border-radius:10px;
  color:#e6edf3;padding:12px;font-size:16px;text-align:center;margin:14px 0 10px;outline:none}
@@ -200,31 +206,36 @@ function render(){
   document.getElementById('lock').style.display='none';
   const app=document.getElementById('app');
   app.style.display='block';
-  const d=DATA;
-  let h='<h1>看盘</h1><p class="sub">'+d.stats.coins+' 个币 · '+d.stats.records+
-    ' 份记录 · 事件 '+d.stats.events+' 个 · 更新 '+esc(d.updated)+'</p>';
+  app.innerHTML='<form class="q" onsubmit="doSearch();return false">'+
+    '<input id="q" placeholder="输入币名，如 BTC" autocomplete="off" autocapitalize="characters">'+
+    '<button type="submit">搜索</button></form><div id="hits"></div>';
+  const q=document.getElementById('q'); if(q)q.focus();
+}
 
-  h+='<div class="big"><h2>币种</h2>';
-  for(const it of d.items){
+const CN = {'比特币':'BTC','以太坊':'ETH','狗狗币':'DOGE','佩佩':'PEPE','柴犬':'SHIB',
+            '索拉纳':'SOL','币安币':'BNB','瑞波':'XRP','波场':'TRX','莱特':'LTC'};
+
+function doSearch(){
+  const raw=(document.getElementById('q').value||'').trim();
+  if(!raw)return;
+  const sym=(CN[raw]||raw.toUpperCase());
+  const hits=DATA.items.filter(x=>x.symbol===sym || x.symbol.includes(sym));
+  const box=document.getElementById('hits');
+  if(!hits.length){
+    box.innerHTML='<p class="note">没有找到「'+esc(raw)+'」的分析。目前只跟踪：'+
+      DATA.items.map(x=>x.symbol).join(' / ')+'</p>';
+    return;
+  }
+  if(hits.length===1){ show(hits[0].symbol); return; }
+  let h='';
+  for(const it of hits){
     h+='<div class="card" onclick="show(\''+it.symbol+'\')">'+
       '<div class="row"><span class="sym">'+esc(it.symbol)+'</span>'+tag(it)+'</div>'+
       '<div class="row" style="margin-top:5px"><span class="price">'+fmt(it.price)+
       '</span><span class="muted">'+esc(it.market||'')+'</span></div>'+
       '<div class="verdict">'+esc(it.verdict||'')+'</div></div>';
   }
-  h+='</div>';
-
-  if(d.events&&d.events.length){
-    h+='<div class="big"><h2>行情事件</h2>';
-    for(const e of d.events.slice(0,20)){
-      h+='<div class="card" onclick="showEvent(\''+e.symbol+'\')">'+
-        '<div class="row"><span class="sym">'+esc(e.symbol)+'</span><span class="tag">'+
-        esc(e.phase)+'</span></div>'+
-        '<div class="verdict">'+esc(e.trigger||'')+' · '+e.samples+' 条样本</div></div>';
-    }
-    h+='</div>';
-  }
-  app.innerHTML=h;
+  box.innerHTML=h;
 }
 
 function show(sym){
